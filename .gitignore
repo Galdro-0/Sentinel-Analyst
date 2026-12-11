@@ -18,6 +18,3 @@ sorties/
 *.zip
 *.exe
 *.dll
-laboratoire/Outils/ProcessMonitor/
-laboratoire/Rapports/*
-!laboratoire/Rapports/.gitkeep

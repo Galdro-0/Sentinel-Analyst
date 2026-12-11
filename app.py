@@ -380,13 +380,10 @@ def display_result(result, allow_generation=True):
             st.write("**Couverture des sources**")
             st.write("Analyse statique : " + static_status)
             st.write("Analyse dynamique : " + dynamic_status)
-            if "adapter_coverage" in result:
-                if result["adapter_coverage"].get("name") == "virustotal-v1":
-                    st.info("Import VirusTotal partiel : imports PE, fichiers écrits, API signalées et communications IP/HTTP. Les autres champs ne sont pas tous normalisés.")
-                else:
-                    st.info("Collecte partielle : seules les écritures du processus et du fichier de démonstration sont normalisées par l’adaptateur Procmon actuel.")
-                with st.expander("Détail du périmètre de collecte"):
-                    st.json(result["adapter_coverage"])
+            if adapter.get("name") == "virustotal-v1":
+                st.info("Import VirusTotal partiel : imports PE, fichiers écrits, API signalées et communications IP/HTTP. Les autres champs ne sont pas tous normalisés.")
+                with st.expander("Détail des données importées"):
+                    st.json(adapter)
         with right:
             st.subheader("Vérifications recommandées")
             for index, item in enumerate(result["recommendations"]):
@@ -479,7 +476,7 @@ def display_result(result, allow_generation=True):
             st.info("Aucune observation n’est disponible dans ce rapport.")
         with st.expander("Provenance et empreintes"):
             st.json({"sha256_rapport_normalise": result.get("input_sha256"), "version_regles": result["ruleset_version"],
-                     "collection": result.get("collection", {}), "source_externe": result.get("external_enrichment", {})})
+                     "source_externe": result.get("external_enrichment", {})})
         st.caption("Une empreinte identifie des octets ; elle ne certifie pas la véracité du rapport.")
     with export_tab:
         st.subheader("Conserver la synthèse")

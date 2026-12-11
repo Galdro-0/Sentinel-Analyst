@@ -1,5 +1,4 @@
 import json
-from hashlib import sha256
 from io import BytesIO
 import os
 from pathlib import Path
@@ -7,8 +6,7 @@ from time import monotonic
 import unittest
 from unittest.mock import patch
 
-from interface_services import (antivirus_counts, convert_uploads, export_markdown, keep_history, models_at,
-                                read_report, run_analysis)
+from interface_services import antivirus_counts, export_markdown, keep_history, models_at, run_analysis
 
 try:
     from streamlit.testing.v1 import AppTest
@@ -22,12 +20,6 @@ class InterfaceServicesTests(unittest.TestCase):
     def test_antivirus_total_labels_no_detection_as_no_signal(self):
         self.assertEqual(antivirus_counts({"undetected": 59}), [("Aucun signalement", 59)])
 
-    def test_rejects_duplicate_json_and_export_instead_of_source(self):
-        with self.assertRaisesRegex(ValueError, "dupliquée"):
-            read_report(b'{"schema_version":1,"schema_version":1}')
-        with self.assertRaisesRegex(ValueError, "synthèse"):
-            read_report(b'{"sample_id":"demo"}')
-
     def test_history_is_bounded_and_does_not_change_with_current_result(self):
         history = []
         result = {"behaviors": [{"status": "unknown"}]}
@@ -39,7 +31,7 @@ class InterfaceServicesTests(unittest.TestCase):
         self.assertEqual(history[0]["result"]["behaviors"][0]["status"], "unknown")
 
     def test_markdown_export_escapes_report_content_and_preserves_evidence(self):
-        report = read_report((ROOT / "exemples/rapport_benin.json").read_bytes())
+        report = json.loads((ROOT / "exemples/rapport_benin.json").read_text(encoding="utf-8"))
         report["sample"]["id"] = "<script>alert(1)</script> [clic](HTTPS://example.test)"
         output = export_markdown(run_analysis(report, "fixture", "digest"))
         self.assertNotIn("<script>", output)
@@ -52,21 +44,6 @@ class InterfaceServicesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "locale"):
             models_at("https://example.com")
 
-    def test_csv_upload_checks_manifest_before_processing(self):
-        with self.assertRaisesRegex(ValueError, "dupliquée"):
-            convert_uploads(b"fake csv", b'{"status":"success","status":"error"}')
-
-    def test_csv_conversion_validates_pair_and_preserves_evidence(self):
-        csv_raw = (b"Time of Day,Process Name,PID,Operation,Path,Result,Detail\n"
-                   b"09:00:00.0000000,powershell.exe,42,WriteFile,C:\\Lab\\demo.txt,SUCCESS,fixture\n")
-        manifest_raw = json.dumps({"status": "success", "declared_benign": True, "collector_pid": 42,
-                                   "demo_file": r"C:\Lab\demo.txt", "csv_sha256": sha256(csv_raw).hexdigest()}).encode()
-        result = run_analysis(convert_uploads(csv_raw, manifest_raw), "fixture", "digest")
-        self.assertEqual([item["id"] for item in result["evidence"]], ["procmon:csv:2"])
-        self.assertEqual(result["behaviors"][0]["status"], "success")
-        with self.assertRaisesRegex(ValueError, "empreinte du CSV"):
-            convert_uploads(csv_raw + b"inattendu\n", manifest_raw)
-
 
 @unittest.skipIf(AppTest is None, "Installer requirements-interface.txt pour les tests de l'interface")
 class InterfaceFlowTests(unittest.TestCase):
@@ -76,7 +53,7 @@ class InterfaceFlowTests(unittest.TestCase):
         return app
 
     def analyze_example(self):
-        report = read_report((ROOT / "exemples/rapport_benin.json").read_bytes())
+        report = json.loads((ROOT / "exemples/rapport_benin.json").read_text(encoding="utf-8"))
         report["external_enrichment"] = {"provider": "VirusTotal"}
         with patch.dict(os.environ, {"VT_API_KEY": "unit-test-key"}), patch(
             "virustotal_connector.fetch_report", return_value=report
@@ -178,7 +155,7 @@ class InterfaceFlowTests(unittest.TestCase):
             self.assertNotIn("session-test-key", repr(app.session_state["history"]))
 
     def test_file_import_sends_only_its_local_hash_on_submit(self):
-        report = read_report((ROOT / "exemples/rapport_benin.json").read_bytes())
+        report = json.loads((ROOT / "exemples/rapport_benin.json").read_text(encoding="utf-8"))
         report["sample"]["sha256"] = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         with patch.dict(os.environ, {"VT_API_KEY": "unit-test-key"}), patch(
             "streamlit.file_uploader", side_effect=lambda *args, key, **kwargs: BytesIO(b"abc") if key == "vt_file" else None,

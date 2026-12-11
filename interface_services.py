@@ -1,30 +1,12 @@
 """Services de l'interface locale ; aucune exécution d'échantillon."""
 from copy import deepcopy
-import hashlib
 import html
 import json
-from pathlib import Path
 import re
-import tempfile
 from urllib.request import Request, ProxyHandler, build_opener
 
-from agent_analyse import MAX_BYTES, analyse, unique_keys, validate
+from agent_analyse import analyse
 from lmstudio_connector import NoRedirect, endpoint
-from procmon_adapter import MAX_CSV_BYTES, convert
-
-
-def read_json(raw, limit=MAX_BYTES):
-    if not raw or len(raw) > limit:
-        raise ValueError("Le fichier est vide ou dépasse la limite de 5 Mio.")
-    return json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_keys)
-
-
-def read_report(raw):
-    report = read_json(raw)
-    if isinstance(report, dict) and "sample_id" in report and "sample" not in report:
-        raise ValueError("Ce fichier est une synthèse. Importez le rapport source avec une section sample.")
-    validate(report)
-    return report
 
 
 def run_analysis(report, source_name, source_digest, *, local_file_sha256=None):
@@ -49,18 +31,6 @@ def antivirus_counts(stats):
     }
     return [(labels.get(category, category), count) for category, count in stats.items()
             if type(count) is int and count >= 0]
-
-
-def convert_uploads(csv_raw, manifest_raw):
-    if not csv_raw or len(csv_raw) > MAX_CSV_BYTES:
-        raise ValueError("Le CSV est vide ou dépasse 128 Mio.")
-    read_json(manifest_raw)  # Rejette les clés dupliquées avant l'adaptateur.
-    with tempfile.TemporaryDirectory(prefix="agent-procmon-") as temporary:
-        csv_path = Path(temporary) / "capture.csv"
-        manifest_path = Path(temporary) / "manifest.json"
-        csv_path.write_bytes(csv_raw)
-        manifest_path.write_bytes(manifest_raw)
-        return convert(csv_path, manifest_path)
 
 
 def serialize_report(report):

@@ -2,17 +2,9 @@
 
 ## Architecture
 
-Le [schéma du projet](README.md#comment-fonctionne-le-projet) présente la consultation VirusTotal dans Streamlit et l’analyse en ligne de commande d’un rapport JSON v1. Les deux parcours alimentent le même moteur de règles.
+Le [schéma du projet](README.md#comment-fonctionne-le-projet) présente la consultation VirusTotal dans Streamlit, la normalisation des observations et les explications facultatives de Gemma.
 
 Le traitement est une chaîne d'analyse de données, sans boucle d'action sur une machine cible. Les chemins, noms d'API et URL du rapport restent du texte. L'agent ne les ouvre pas, ne les appelle pas et ne les suit pas.
-
-## Premier collecteur pédagogique
-
-Le 13 novembre 2026, un scénario fixe de création, lecture et modification d'un fichier texte a été exécuté dans la session Windows Sandbox existante avec Process Monitor 4.13. Le collecteur est distinct du moteur et du LLM ; il ne prend aucune commande générée en entrée et ne lance aucun échantillon externe.
-
-Les exports PML/CSV sont conservés avec un manifeste. `procmon_adapter.py` vérifie l'empreinte CSV, puis sélectionne les WriteFile du PID et du chemin exacts. Il préserve les statuts bruts et classe les codes non reconnus comme inconnus. Les CreateFile ne deviennent pas automatiquement des écritures. Les autres opérations restent dans les sources et sont annoncées hors couverture.
-
-Le moteur conserve les métadonnées optionnelles `collection` et `adapter_coverage`, ainsi que les limites de l'adaptateur. Cette première collecte n'apporte aucune observation statique et aucune hypothèse ATT&CK justifiée. La configuration réseau de la session déjà ouverte n'a pas été vérifiée ; les paramètres du fichier WSB préparé n'ont pas été appliqués à cette session.
 
 ## Raisonnement et preuves
 
@@ -36,7 +28,7 @@ Les identifiants de preuve sont uniques et le préfixe `metadata:` est réservé
 
 Les données du rapport sont non vérifiées. `success` signifie « la source affirme la réussite ». Une empreinte permet de comparer des octets, pas d'attester leur contenu. L'agent ne contrôle pas que les observations proviennent réellement du même échantillon.
 
-Le processus Python hérite des permissions de l'utilisateur : ce programme ne fournit pas une sandbox. L'isolement pédagogique relève d'un environnement distinct, avec droits adaptés, données maîtrisées et réseau restreint si nécessaire. Les sorties ont la même sensibilité que leurs sources.
+Le processus Python hérite des permissions de l’utilisateur. Le résumé dynamique provient de la collecte réalisée par VirusTotal. Les sorties ont la même sensibilité que leurs sources.
 
 Aucun plugin fourni par une entrée n'est chargé ; aucune commande issue du rapport n'est exécutée. Il n'y a pas de désérialisation d'objets Python ni d'accès réseau dans le moteur.
 
@@ -58,7 +50,7 @@ Les URL sont restreintes à la boucle locale, les proxys sont désactivés et le
 
 `app.py` fournit une interface Streamlit, et `interface_services.py` ses services d'import, d'export et de connexion locale. Le serveur écoute sur la boucle locale, avec protection XSRF et sans collecte de statistiques Streamlit. Il n'est pas conçu pour être exposé publiquement.
 
-Streamlit reçoit le fichier pour calculer son SHA-256 en mémoire, puis appelle le moteur directement sur les observations récupérées via VirusTotal. Les rapports collectés dans le laboratoire passent par l’adaptateur Procmon et la CLI. L’adaptateur vérifie le manifeste et l’empreinte du CSV.
+Streamlit reçoit le fichier pour calculer son SHA-256 en mémoire, puis appelle le moteur directement sur les observations récupérées via VirusTotal.
 
 Le changement de fichier ou d’empreinte retire le résultat précédent. L’historique conserve les cinq dernières analyses en mémoire dans la session du navigateur. Les explications LLM sont signalées comme devant être relues. Les exports JSON et Markdown comprennent les limites et les preuves. Le Markdown neutralise la mise en forme issue des données et les URL HTTP(S).
 

@@ -1,5 +1,0 @@
-<Configuration>
-  <Networking>Disable</Networking>
-  <ClipboardRedirection>Disable</ClipboardRedirection>
-  <MemoryInMB>8192</MemoryInMB>
-</Configuration>

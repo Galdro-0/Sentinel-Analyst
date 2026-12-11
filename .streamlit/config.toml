@@ -2,7 +2,7 @@
 address = "127.0.0.1"
 port = 8502
 headless = true
-maxUploadSize = 128
+maxUploadSize = 32
 enableXsrfProtection = true
 enableCORS = true
 
