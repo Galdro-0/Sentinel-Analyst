@@ -1,0 +1,32 @@
+.evidence-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid #315565;
+  border-radius: 16px;
+  background: radial-gradient(ellipse at 80% 42%, #184443, transparent 57%), #102131;
+  color: #edf7ff;
+}
+.evidence-title { padding: clamp(22px, 4vw, 48px); }
+.evidence-title h1 {
+  margin: 0;
+  max-width: 17ch;
+  font: 720 clamp(27px, 4.1vw, 51px)/1.1 system-ui, sans-serif;
+  letter-spacing: -.045em;
+}
+.evidence-title h1 span { color: #81e8d2; }
+.malware-scene {
+  position: relative;
+  height: clamp(238px, 27vw, 338px);
+  background-image: linear-gradient(#77d6c911 1px, transparent 1px),
+                    linear-gradient(90deg, #77d6c911 1px, transparent 1px);
+  background-size: 22px 22px;
+  mask-image: radial-gradient(ellipse at center, black 47%, transparent 85%);
+}
+.malware-scene canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+@media (max-width: 760px) {
+  .evidence-hero { grid-template-columns: minmax(0, 1fr); }
+  .evidence-title { padding-bottom: 0; }
+  .malware-scene { height: 220px; }
+}

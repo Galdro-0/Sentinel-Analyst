@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "sample": {"id": "inventaire-pedagogique", "declared_benign": true},
+  "static": {
+    "source": "rapport synthétique fourni par l'encadrant",
+    "imports": [{"id": "s1", "value": "KERNEL32.dll!CreateToolhelp32Snapshot"}],
+    "strings": [{"id": "s2", "value": "https://telemetrie.example.test/status"}]
+  },
+  "dynamic": {
+    "source": "simulation de trace bénigne ; aucun échantillon exécuté",
+    "events": [
+      {"id": "d1", "type": "process_enumeration", "status": "success"},
+      {"id": "d2", "type": "network_connection", "status": "failed", "destination": "https://telemetrie.example.test/status"},
+      {"id": "d3", "type": "registry_set", "status": "success", "key": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "value_name": "Inventaire", "data": "C:\\Lab\\Inventaire.exe"},
+      {"id": "d4", "type": "file_write", "status": "success", "path": "C:\\Lab\\inventaire.txt"}
+    ]
+  }
+}

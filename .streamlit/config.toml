@@ -1,0 +1,29 @@
+[server]
+address = "127.0.0.1"
+port = 8502
+headless = true
+maxUploadSize = 128
+enableXsrfProtection = true
+enableCORS = true
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "dark"
+primaryColor = "#56dbc1"
+backgroundColor = "#0b1420"
+secondaryBackgroundColor = "#142334"
+textColor = "#e9f1fa"
+font = "sans serif"
+borderColor = "#304057"
+showWidgetBorder = true
+baseRadius = "medium"
+dataframeHeaderBackgroundColor = "#172a3e"
+
+[theme.sidebar]
+primaryColor = "#56dbc1"
+backgroundColor = "#09111c"
+secondaryBackgroundColor = "#142334"
+textColor = "#e9f1fa"
+borderColor = "#2b3d54"
