@@ -9,8 +9,9 @@ sorties/
 /output/
 /livrables/
 /rapport-latex/
-/recherches/*
-!/recherches/PLAN_PROJET.md
+/recherches/
+/exemples/fichier-test-sentinel.txt
+/exemples/test-virustotal-fichier-vide.txt
 *.pml
 *.pcap
 *.pcapng

@@ -2,18 +2,7 @@
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A[Rapports pédagogiques importés ou collectés dans Windows Sandbox] --> B[Adaptateurs vers JSON v1]
-  B --> C[Lecture bornée et validation]
-  C --> D[Registre des preuves et provenance]
-  D --> E[API et comportements]
-  D --> F[Indicateurs candidats dédupliqués]
-  E --> G[Deux règles ATT&CK explicables]
-  F --> H[Synthèse JSON ou Markdown]
-  G --> H
-  H --> I[Relecture humaine et recommandations]
-```
+Le [schéma du projet](README.md#comment-fonctionne-le-projet) présente la consultation VirusTotal dans Streamlit et l’analyse en ligne de commande d’un rapport JSON v1. Les deux parcours alimentent le même moteur de règles.
 
 Le traitement est une chaîne d'analyse de données, sans boucle d'action sur une machine cible. Les chemins, noms d'API et URL du rapport restent du texte. L'agent ne les ouvre pas, ne les appelle pas et ne les suit pas.
 
@@ -32,6 +21,16 @@ Chaque conclusion technique référence les identifiants de ses observations. Le
 Un import statique ne crée aucune technique. Même un appel `CreateToolhelp32Snapshot` ne suffit pas à T1057 sans événement d'inventaire explicite réussi. Les statuts échoués ou inconnus ne déclenchent pas les deux règles ATT&CK. Une écriture Run/RunOnce est rapprochée de T1547.001, mais ne démontre pas l'exécution de la cible.
 
 Références du sous-ensemble utilisé : [T1057](https://attack.mitre.org/techniques/T1057/) et [T1547.001](https://attack.mitre.org/techniques/T1547/001/). Le catalogue n'est pas synchronisé automatiquement.
+
+## Format des rapports locaux
+
+Le [rapport synthétique](exemples/rapport_benin.json) illustre le contrat JSON v1. `schema_version` vaut `1`. L’objet `sample` contient un `id` et `declared_benign: true`. L’empreinte `sample.sha256` est facultative. Le rapport contient au moins une section `static` ou `dynamic` avec une `source`.
+
+- `static.imports` et `static.strings` contiennent des objets avec `id` et `value`.
+- `dynamic.events` contient des objets avec `id`, `type` et `status`. Les statuts autorisés sont `success`, `failed` et `unknown`.
+- `api_call` requiert `api`. `file_write` requiert `path`. `network_connection` requiert `destination`. `registry_set` requiert `key`, `value_name` et `data`. `process_enumeration` utilise les champs communs.
+
+Les identifiants de preuve sont uniques et le préfixe `metadata:` est réservé. La CLI limite la taille du rapport à 5 Mio, l’effectif de chaque liste à 10 000 éléments et les champs textuels contrôlés à 8 192 caractères. Les clés JSON dupliquées sont rejetées.
 
 ## Frontières de confiance
 
@@ -59,21 +58,21 @@ Les URL sont restreintes à la boucle locale, les proxys sont désactivés et le
 
 `app.py` fournit une interface Streamlit, et `interface_services.py` ses services d'import, d'export et de connexion locale. Le serveur écoute sur la boucle locale, avec protection XSRF et sans collecte de statistiques Streamlit. Il n'est pas conçu pour être exposé publiquement.
 
-Le moteur est appelé directement, sans shell ni sous-processus. Les imports JSON sont bornés et rejettent les clés dupliquées. Les imports CSV passent par un répertoire temporaire à noms fixes ; les noms des fichiers importés ne déterminent pas les chemins écrits. Le manifeste et l'empreinte sont vérifiés par l'adaptateur. Le serveur n'exécute aucun fichier importé.
+Streamlit reçoit le fichier pour calculer son SHA-256 en mémoire, puis appelle le moteur directement sur les observations récupérées via VirusTotal. Les rapports collectés dans le laboratoire passent par l’adaptateur Procmon et la CLI. L’adaptateur vérifie le manifeste et l’empreinte du CSV.
 
-Les résultats de l'ancienne source sont retirés lors d'un changement de source, pour éviter une confusion de provenance. L'historique est une copie en mémoire des cinq dernières analyses, propre à la session du navigateur. Les explications LLM sont séparées des faits et signalées comme devant être relues. Le JSON et le Markdown téléchargés comprennent les limites et preuves. Le Markdown neutralise la mise en forme issue des données et les URL HTTP(S).
+Le changement de fichier ou d’empreinte retire le résultat précédent. L’historique conserve les cinq dernières analyses en mémoire dans la session du navigateur. Les explications LLM sont signalées comme devant être relues. Les exports JSON et Markdown comprennent les limites et les preuves. Le Markdown neutralise la mise en forme issue des données et les URL HTTP(S).
 
-Les tests Streamlit AppTest couvrent le parcours d'analyse, le changement de source, l'historique et le repli en cas d'erreur du modèle. Les services d'interface sont testés sur les entrées ambiguës, les références, les exports et le refus des serveurs de modèles distants.
+Les tests Streamlit AppTest couvrent le parcours d’analyse, le changement de fichier ou d’empreinte, l’historique et le repli en cas d’erreur du modèle. Les services d’interface sont testés sur les entrées ambiguës, les références, les exports et le refus des serveurs de modèles distants.
 
 ## Source externe VirusTotal
 
-Le connecteur `virustotal_connector.py` consulte seulement des rapports existants par SHA-256, via des GET HTTPS sur le domaine officiel. Il lit `VT_API_KEY` à chaque demande et n'en conserve pas une copie dans les états Streamlit, rapports ou messages LLM. Les corps d'erreur et représentations d'exceptions réseau ne sont pas affichés, pour éviter de restituer une clé éventuellement reflétée par une erreur. Le connecteur refuse les redirections et les routes autres que le rapport de fichier et son résumé comportemental.
+Le connecteur `virustotal_connector.py` consulte des rapports existants par SHA-256, via des requêtes GET HTTPS sur le domaine officiel. La clé provient du champ masqué en session Streamlit ou de `VT_API_KEY`. Elle sert à l’en-tête d’authentification. Les réponses d’erreur brutes sont masquées, et la synthèse, l’historique et les messages LLM excluent la clé.
 
-La déclaration de bénignité est explicite dans l'interface et reste non vérifiée. L'identité du rapport de fichier doit correspondre au SHA-256 demandé. Les extraits normalisés ont des pointeurs de source ; les métadonnées conservent les empreintes des réponses et la date de récupération, sans affirmer que ces réponses ont été reproduites ou authentifiées par l'application au-delà du transport HTTPS.
+L’interface demande d’utiliser un échantillon bénin du laboratoire. L’identité du rapport doit correspondre au SHA-256 demandé. Les extraits normalisés conservent leurs pointeurs de source. Les métadonnées enregistrent les empreintes des réponses et la date de récupération.
 
 Les statuts dynamiques absents du résumé ne sont pas inventés. Les techniques ATT&CK externes et observations de registre sont conservées à part, sans être promues en hypothèses calculées par le moteur. Les avis antivirus ne déterminent pas le verdict. Le LLM reçoit ces avis avec une qualification externe et des preuves, sans clé API.
 
-La requête dynamique est facultative. Son échec conserve le rapport de fichier. Les limites de compte, erreurs réseau et rapports absents restent visibles. Les imports et tailles sont bornés, et une limite locale en mémoire de quatre requêtes par minute ne prétend pas suivre le quota global du compte. Sans choix VirusTotal et sans clic sur le bouton de consultation, aucun appel à ce service n'est effectué.
+Streamlit demande le résumé dynamique après le rapport du fichier. Si le résumé est indisponible, le rapport du fichier reste exploitable. L’interface indique les limites du compte, les erreurs réseau et l’absence de rapport. Une limite locale borne les tentatives d’analyse. Le quota demeure partagé avec les autres usages du compte VirusTotal.
 
 Les tests couvrent les réponses synthétiques complètes, l'absence de clé, les restrictions de compte, les statuts inconnus, les données malformées, les empreintes incohérentes, la séparation des conclusions externes et locales, les quotas, les erreurs sans fuite de clé et les parcours Streamlit. Un test authentifié réel reste conditionné à la configuration de la clé utilisateur.
 
