@@ -7,23 +7,26 @@ from time import monotonic
 import streamlit as st
 
 from agent_analyse import MAX_BYTES
+from defensive_agent import PROPOSAL_LABELS, investigate
 from interface_services import (antivirus_counts, export_markdown, filename_for, keep_history,
-                                models_at, run_analysis, serialize_report)
+                                models_at, read_local_report, run_analysis, serialize_report)
 from lmstudio_connector import explain
+from mitre_attack import TACTIC_ORIGINS
 from virustotal_connector import VirusTotalError, api_key_present, fetch_report, normalize_sha256
 
 STATUS = {"success": "Réussi", "failed": "Échoué", "unknown": "Inconnu",
           "execution_non_demontree": "Exécution non démontrée"}
 BEHAVIORS = {"file_write": "Écriture de fichier", "registry_set": "Écriture dans le registre",
              "process_enumeration": "Inventaire des processus", "network_connection": "Connexion réseau",
+             "service_enumeration": "Inventaire des services", "system_information_query": "Lecture d’informations système",
              "api_call": "Appel d’API"}
 EVENT_TARGET_FIELDS = {"file_write": "path", "registry_set": "key",
-                       "network_connection": "destination", "api_call": "api"}
+                       "network_connection": "destination", "api_call": "api", "system_information_query": "target"}
 SECTIONS = {"behaviors": "Comportements", "candidate_iocs": "Indicateurs", "sensitive_apis": "API sensibles",
             "attack_hypotheses": "ATT&CK", "recommendations": "Recommandations", "external_enrichment": "Avis externes VirusTotal"}
 FRONTEND = Path(__file__).resolve().parent / "frontend"
 
-st.set_page_config(page_title="Agent IA pour l’analyse assistée de malware", page_icon=":material/shield:", layout="wide")
+st.set_page_config(page_title="Sentinel Analyst · Analyse comportementale et cyberdéfense", page_icon=":material/shield:", layout="wide")
 evidence_hero = st.components.v2.component(
     "sentinel_malware_hero",
     html=(FRONTEND / "evidence_hero.html").read_text(encoding="utf-8"),
@@ -128,6 +131,20 @@ def show_table(rows, empty_message):
         st.info(empty_message)
 
 
+def local_report_source():
+    st.subheader("Rapport pédagogique local")
+    st.caption("Analyse d’un rapport JSON v1 déclaré bénin. Le mode local utilise le disque et, à la demande, LM Studio sur la boucle locale.")
+    if st.checkbox("Utiliser l’exemple synthétique fourni", key="example_report"):
+        raw = (FRONTEND.parent / "exemples" / "declaration_laboratoire.json").read_bytes()
+        label = "Exemple pédagogique synthétique"
+    else:
+        upload = st.file_uploader("Importer le rapport JSON", type=["json"], key="local_report", max_upload_size=5)
+        if upload is None:
+            return None, "Laboratoire", None, None
+        raw, label = upload.getvalue(), f"Laboratoire · {upload.name}"
+    return hashlib.sha256(raw).hexdigest(), label, lambda: read_local_report(raw), None
+
+
 def reference_text(item):
     return ", ".join(item.get("evidence_ids", [])) or "Conseil général"
 
@@ -193,6 +210,46 @@ def show_explanations(result, allow_generation):
                     st.caption("Conseil général")
     else:
         st.info("L’analyse fonctionne sans modèle. Active LM Studio pour ajouter les explications.")
+
+
+def show_agent(result, allow_generation):
+    st.subheader("Analyse assistée par Gemma")
+    st.caption("Gemma rapproche les observations, relève les preuves insuffisantes et propose des hypothèses à vérifier.")
+    if allow_generation and st.button("Lancer l’analyse assistée", key="run_agent", icon=":material/neurology:"):
+        with st.spinner("Gemma examine les preuves disponibles…"):
+            try:
+                result["agent"] = investigate(result, st.session_state["model_name"], st.session_state["lmstudio_url"],
+                                              st.session_state["model_timeout"])
+            except (ValueError, OSError, RecursionError) as exc:
+                result["agent"] = {"status": "fallback", "reason": str(exc)}
+        if st.session_state.get("history"):
+            st.session_state["history"][0]["result"] = json.loads(json.dumps(result))
+    agent = result.get("agent")
+    if not agent:
+        return
+    if agent["status"] == "fallback":
+        st.warning("Analyse assistée indisponible. La synthèse Python et ses preuves restent disponibles.")
+        st.text(agent["reason"])
+        return
+    checks = agent["checks"]
+    st.caption(f"{agent['observations_in_context']} preuves transmises. "
+               f"Python a retenu {checks['accepted']} proposition(s) sur {checks['examined']} après contrôle des références.")
+    suffix = str(allow_generation)
+    for index, entry in enumerate(agent["proposals"]):
+        with st.container(border=True):
+            st.markdown("**" + PROPOSAL_LABELS[entry["kind"]] + "**")
+            if entry["kind"] == "technique":
+                st.text(f"{entry['technique_id']} · {entry['technique']} · {TACTIC_ORIGINS[entry['origin']]}")
+            elif entry["kind"] == "recommendation":
+                st.text(entry["action"])
+            st.text(entry["reason"])
+            st.caption("Preuves : " + reference_text(entry))
+            st.button("Ouvrir la première preuve", key=f"open_agent_proof_{suffix}_{index}",
+                      on_click=open_result_tab, args=(suffix, "Preuves"),
+                      kwargs={"evidence_id": entry["evidence_ids"][0]})
+    with st.expander("Auto-évaluation de Gemma"):
+        st.text(agent["model_review"])
+        st.caption("Le contrôle Python porte sur les références et les types de propositions. Relisez leur interprétation.")
 
 
 def open_result_tab(suffix, tab, *, evidence_id=None, status=None):
@@ -392,8 +449,11 @@ def display_result(result, allow_generation=True):
                 if not evidence_ids:
                     st.caption("Conseil général")
                     continue
-                st.caption("Preuves : " + reference_text(item))
-                for ref_index, evidence_id in enumerate(evidence_ids):
+                visible_refs = evidence_ids[:3]
+                extra = len(evidence_ids) - len(visible_refs)
+                st.caption("Preuves : " + ", ".join(visible_refs)
+                           + (f" (+{extra} dans l’export)" if extra else ""))
+                for ref_index, evidence_id in enumerate(visible_refs):
                     label = "Ouvrir la preuve" if len(evidence_ids) == 1 else f"Ouvrir la preuve {ref_index + 1}"
                     st.button(label, icon=":material/travel_explore:",
                               key=f"open_recommendation_evidence_{suffix}_{index}_{ref_index}",
@@ -402,6 +462,7 @@ def display_result(result, allow_generation=True):
             for value in result["limitations"]:
                 st.text("• " + value)
         st.divider()
+        show_agent(result, allow_generation)
         show_explanations(result, allow_generation)
     with behaviors:
         show_activity(result, suffix)
@@ -435,6 +496,20 @@ def display_result(result, allow_generation=True):
                 st.button("Ouvrir l’observation liée", icon=":material/travel_explore:",
                           key=f"open_technique_evidence_{suffix}", on_click=open_result_tab,
                           args=(suffix, "Preuves"), kwargs={"evidence_id": evidence_ids[0]})
+        tactics = result.get("attack_tactics")
+        if tactics:
+            st.subheader("Tactiques associées selon MITRE ATT&CK")
+            st.caption(f"Référentiel Enterprise ATT&CK {tactics['catalog']['version']}. "
+                       "La provenance indique qui a proposé la technique. Les signalements de VirusTotal restent à vérifier.")
+            show_table([{
+                "Tactique": f"{row['tactic_id']} · {row['tactic']}",
+                "Technique": f"{row['technique_id']} · {row['technique']}",
+                "Provenance": TACTIC_ORIGINS[row["origin"]],
+                "Preuves": reference_text(row),
+                "Champ d’origine": ", ".join(row["source_pointers"]),
+            } for row in tactics["mappings"]], "Aucune tactique associée aux techniques disponibles.")
+            if tactics["unmapped_external_techniques"]:
+                st.caption("Identifiants externes absents du catalogue actif : " + ", ".join(tactics["unmapped_external_techniques"]))
         external = result.get("external_enrichment", {})
         if external.get("provider") == "VirusTotal":
             st.subheader("Techniques signalées par VirusTotal")
@@ -443,6 +518,10 @@ def display_result(result, allow_generation=True):
             show_table([{"Technique rapportée": entry.get("id"), "Description externe": entry.get("description"),
                          "Qualification": "Signalement externe non revérifié"} for entry in reported if isinstance(entry, dict)] if isinstance(reported, list) else [],
                        "Aucune technique rapportée dans les champs importés.")
+            if reported:
+                st.button("Ouvrir la source VirusTotal", icon=":material/travel_explore:",
+                          key=f"open_virustotal_evidence_{suffix}", on_click=open_result_tab,
+                          args=(suffix, "Preuves"), kwargs={"evidence_id": "metadata:virustotal"})
             with st.expander("Observations de registre rapportées par VirusTotal"):
                 observations = external.get("registry_observations", [])
                 st.json(observations if isinstance(observations, list) else [])
@@ -530,10 +609,10 @@ def main():
         st.title("Guide rapide")
         st.subheader("Votre parcours en quatre étapes")
         for title, detail in [
-            ("1 · Choisir un fichier", "Collez votre clé API VirusTotal et sélectionnez un fichier bénin. Le SHA-256 est calculé automatiquement."),
+            ("1 · Choisir une source", "Consultez VirusTotal avec une clé API ou importez un rapport JSON pédagogique en mode local."),
             ("2 · Lancer l’analyse", "Le moteur valide le rapport puis organise les observations, les indicateurs et les règles ATT&CK."),
             ("3 · Examiner les preuves", "Les identifiants présents dans chaque tableau donnent accès aux observations sources dans l’onglet Preuves."),
-            ("4 · Ajouter l’explication et exporter", "Avec LM Studio actif, générez les explications, relisez-les puis téléchargez la synthèse.")]:
+            ("4 · Analyser avec Gemma et exporter", "Avec LM Studio actif, lancez l’analyse assistée, vérifiez les preuves puis téléchargez la synthèse.")]:
             with st.container(border=True):
                 st.write("**" + title + "**")
                 st.write(detail)
@@ -542,8 +621,7 @@ def main():
         st.title("Historique de session")
         st.subheader("Les dernières analyses de ce navigateur")
         st.caption("Cinq analyses maximum, en mémoire. Un rechargement complet ou l’arrêt du serveur peut effacer cet historique ; utilisez l’export pour les conserver.")
-        history = [entry for entry in st.session_state["history"]
-                   if entry["result"].get("external_enrichment", {}).get("provider") == "VirusTotal"]
+        history = st.session_state["history"]
         if not history:
             st.info("Aucune analyse pour le moment. Commencez dans Nouvelle analyse.")
             return
@@ -554,13 +632,16 @@ def main():
     evidence_hero(key="evidence_hero")
     source_column, reading_column = st.columns([2, 1], gap="medium")
     with source_column, st.container(border=True, key="report_panel"):
-        source_token, source_label, loader, local_file_sha256 = virustotal_source()
+        mode = st.radio("Mode d’analyse", ["VirusTotal", "Laboratoire pédagogique"], horizontal=True, key="source_mode")
+        source = virustotal_source if mode == "VirusTotal" else local_report_source
+        source_token, source_label, loader, local_file_sha256 = source()
         ready = loader is not None
-        token = ("VirusTotal", source_token)
+        token = (mode, source_token)
         if st.session_state.get("source_token") != token:
             st.session_state["source_token"] = token
             st.session_state.pop("result", None)
-        if st.button("Récupérer et analyser", type="primary", disabled=not ready, key="analyse",
+        action = "Récupérer et analyser" if mode == "VirusTotal" else "Analyser le rapport"
+        if st.button(action, type="primary", disabled=not ready, key="analyse",
                      icon=":material/manage_search:"):
             try:
                 with st.spinner("Analyse du rapport…"):

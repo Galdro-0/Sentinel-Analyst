@@ -8,7 +8,9 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-VERSION = "2026-12-11.2"
+from mitre_attack import map_tactics
+
+VERSION = "2026-12-12.2"
 MAX_BYTES = 5 * 1024 * 1024
 API_GROUPS = {
     "mémoire interprocessus": {"OpenProcess", "VirtualAllocEx", "WriteProcessMemory", "CreateRemoteThread"},
@@ -19,13 +21,23 @@ API_GROUPS = {
     "clavier": {"GetAsyncKeyState", "SetWindowsHookExW"},
 }
 FIELDS = {"api_call": ("api",), "process_enumeration": (),
+          "service_enumeration": (), "system_information_query": ("target",),
           "registry_set": ("key", "value_name", "data"),
           "network_connection": ("destination",), "file_write": ("path",)}
-VT_REVIEW_ACTIONS = {
+BEHAVIOR_REVIEW_ACTIONS = {
     "file_write": "Ouvrir la preuve et vérifier si le chemin de l’écriture rapportée correspond à l’activité attendue du programme.",
-    "network_connection": "Ouvrir la preuve et vérifier si la destination réseau rapportée correspond à un service attendu du programme.",
+    "network_connection": "Comparer la destination rapportée au trafic attendu du programme dans les journaux réseau du laboratoire.",
     "api_call": "Ouvrir la preuve et vérifier si l’appel d’API rapporté correspond à une fonction attendue du programme.",
 }
+DISCOVERY_RULES = {
+    "process_enumeration": ("T1057", "Inventaire des processus rapporté comme réussi.",
+                            "Comparer l’inventaire aux fonctions attendues du programme."),
+    "service_enumeration": ("T1007", "Inventaire des services rapporté comme réussi.",
+                            "Vérifier si l’inventaire des services correspond au rôle du programme."),
+    "system_information_query": ("T1082", "Lecture d’informations système rapportée comme réussie.",
+                                 "Comparer les informations système consultées au scénario de test."),
+}
+SYSTEM_INFORMATION_TARGETS = {"os_version", "architecture", "hostname", "hardware"}
 RUN_KEY = re.compile(r"(?:HKCU|HKLM|HKEY_CURRENT_USER|HKEY_LOCAL_MACHINE)\\Software\\(?:WOW6432Node\\)?Microsoft\\Windows\\CurrentVersion\\(?:Run|RunOnce)", re.I)
 
 
@@ -91,6 +103,8 @@ def validate(report):
                     raise ValueError("Statut success, failed ou unknown requis")
                 for key in FIELDS[kind]:
                     text(item.get(key))
+                if kind == "system_information_query" and item["target"] not in SYSTEM_INFORMATION_TARGETS:
+                    raise ValueError("Cible système attendue : os_version, architecture, hostname ou hardware")
     return report
 
 
@@ -171,12 +185,12 @@ def analyse(report, *, local_file_sha256=None):
                         ioc("chemin", item["path"], eid, f"ecriture_{status}")
                     elif kind == "registry_set":
                         ioc("registre", item["key"], eid, f"ecriture_{status}")
-                    tid = None
-                    if status == "success" and kind == "process_enumeration":
-                        tid, reason, action = "T1057", "Énumération explicite rapportée comme réussie.", "Comparer l'inventaire aux fonctions légitimes attendues."
+                    rule = DISCOVERY_RULES.get(kind) if status == "success" else None
                     if status == "success" and kind == "registry_set" and RUN_KEY.fullmatch(item["key"].rstrip("\\")):
-                        tid, reason, action = "T1547.001", "Écriture Run/RunOnce rapportée ; lancement effectif non démontré.", "Examiner la valeur et la cible Run/RunOnce ; comparer à l'état initial."
-                    if tid:
+                        rule = ("T1547.001", "Écriture Run/RunOnce rapportée comme réussie.",
+                                "Examiner la valeur et la cible Run/RunOnce, puis les comparer à l’état initial.")
+                    if rule:
+                        tid, reason, action = rule
                         result["attack_hypotheses"].append({"id": tid, "reason": reason,
                             "confidence": "moderee", "qualification": "compatible_sans_attribution_malveillante",
                             "reference": "https://attack.mitre.org/techniques/" + tid.replace(".", "/") + "/", "evidence_ids": [eid]})
@@ -192,21 +206,7 @@ def analyse(report, *, local_file_sha256=None):
                                    "location": "sample.sha256", "observation": {"sha256": sample_hash}})
         ioc("sha256", sample_hash, evidence_id, origin)
     result["candidate_iocs"] = list(candidates.values())
-    if not result["recommendations"]:
-        action = "Comparer les observations disponibles au scénario du laboratoire."
-        evidence_ids = []
-        if report.get("external_enrichment", {}).get("provider") == "VirusTotal":
-            behavior = next((item for item in result["behaviors"] if item["type"] in VT_REVIEW_ACTIONS), None)
-            if behavior:
-                action = VT_REVIEW_ACTIONS[behavior["type"]]
-                evidence_ids = behavior["evidence_ids"]
-            elif result["sensitive_apis"]:
-                api_evidence = result["sensitive_apis"][0]
-                action = "Examiner l’import statique de l’API, puis rechercher un appel correspondant si des traces dynamiques sont disponibles."
-                evidence_ids = api_evidence["evidence_ids"]
-        if not result["behaviors"] and not result["sensitive_apis"] and all(kind == "sha256" for kind, _ in candidates):
-            action = "Consulter un rapport de laboratoire contenant des observations pour poursuivre le triage."
-        result["recommendations"].append({"action": action, "evidence_ids": evidence_ids})
+    result["recommendations"] = recommendations(result)
     if "adapter_coverage" in report:
         result["adapter_coverage"] = report["adapter_coverage"].copy()
         result["limitations"].extend(report["adapter_coverage"].get("limitations", []))
@@ -217,7 +217,31 @@ def analyse(report, *, local_file_sha256=None):
         if report["external_enrichment"].get("provider") == "VirusTotal":
             result["evidence"].append({"id": "metadata:virustotal", "source": "VirusTotal ; informations externes, sources et dates détaillées dans l'observation",
                                        "location": "external_enrichment", "observation": report["external_enrichment"].copy()})
+    result["attack_tactics"] = map_tactics(result["attack_hypotheses"], result.get("external_enrichment", {}))
     return result
+
+
+def recommendations(result):
+    actions = {}
+    for item in result["recommendations"]:
+        actions.setdefault(item["action"], []).extend(item["evidence_ids"])
+    referenced = set()
+    for behavior in result["behaviors"]:
+        kind = behavior["type"]
+        if kind in BEHAVIOR_REVIEW_ACTIONS and kind not in referenced:
+            referenced.add(kind)
+            actions[BEHAVIOR_REVIEW_ACTIONS[kind]] = behavior["evidence_ids"]
+    if result["sensitive_apis"] and not result["behaviors"]:
+        actions["Examiner l’import statique, puis rechercher un appel correspondant dans les traces dynamiques."] = result["sensitive_apis"][0]["evidence_ids"]
+    fingerprint = next((ioc for ioc in result["candidate_iocs"] if ioc["type"] == "sha256"), None)
+    if fingerprint:
+        actions["Vérifier la signature et l’éditeur de la copie du fichier si elle est disponible."] = fingerprint["evidence_ids"]
+    candidate = next((ioc for ioc in result["candidate_iocs"] if ioc["type"] != "sha256"), None)
+    if candidate:
+        actions["Qualifier l’indicateur dans son contexte. Comparer sa présence à une activité bénigne de référence avant de décider d’un blocage."] = candidate["evidence_ids"][:3]
+    if not actions:
+        actions["Consulter un rapport de laboratoire contenant des observations pour poursuivre le triage."] = []
+    return [{"action": action, "evidence_ids": refs} for action, refs in actions.items()]
 
 
 def unique_keys(pairs):

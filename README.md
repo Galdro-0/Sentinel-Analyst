@@ -1,6 +1,6 @@
 # Sentinel Analyst
 
-Agent IA pour l’analyse assistée de malware. L’application consulte le rapport d’un fichier dans VirusTotal et récupère automatiquement son résumé dynamique lorsqu’il est disponible. Le moteur produit une synthèse reliée aux preuves et Gemma peut expliquer les constats via LM Studio.
+**Agent intelligent pour l’analyse comportementale de fichiers et l’assistance à la cyberdéfense.** Sentinel Analyst exploite des rapports statiques et dynamiques pour produire une synthèse reliée aux preuves. Gemma, via LM Studio, peut examiner les observations et proposer des vérifications défensives.
 
 ![Interface de Sentinel Analyst avec les résultats et l’explorateur de preuves](docs/images/sentinel-analyst.png)
 
@@ -13,35 +13,36 @@ flowchart TD
     A["Fichier bénin choisi dans Streamlit"] --> B["Calcul local du SHA-256"]
     B -->|"Recherche par empreinte"| C["VirusTotal · rapport du fichier et résumé dynamique si disponible"]
     C --> D["Normalisation des observations au format JSON v1"]
+    L["Laboratoire pédagogique · import JSON v1 ou exemple fourni"] --> E
     D --> E["Moteur Python · validation, règles et références aux preuves"]
     E --> F["Synthèse · comportements, IOC candidats, API sensibles, hypothèses ATT&CK et recommandations"]
     F --> H["Consultation des preuves et export JSON ou Markdown"]
-    F -.->|Constats structurés| G["Gemma via LM Studio · explications facultatives"]
-    G -.->|Explications à relire| H
+    F -.->|Observations sélectionnées| G["Gemma local · corrélations, lacunes, ATT&CK, priorités"]
+    G --> V["Python · contrôle des références et de la provenance"]
+    V --> H
 ```
 
-Le fichier reste sur le serveur local pour le calcul du SHA-256. VirusTotal reçoit l’empreinte et retourne le rapport du fichier si elle est connue. L’application demande ensuite le résumé dynamique. Si ce résumé est indisponible, la synthèse s’appuie sur le rapport du fichier. Gemma peut expliquer les constats de cette synthèse, que l’utilisateur relit avant de les utiliser.
+- **VirusTotal.** Sentinel Analyst calcule le SHA-256 sur le poste et consulte le rapport existant par empreinte. Il demande ensuite le résumé dynamique, lorsque disponible. Ce parcours utilise l’API externe VirusTotal et requiert Internet.
+- **Laboratoire pédagogique.** Le rapport JSON v1 provient d’un exercice sur un échantillon bénin. Analysez-le en local ou chargez l’exemple synthétique fourni. Dans ce mode, Sentinel Analyst n’appelle pas VirusTotal. Avec le modèle déjà téléchargé et le serveur LM Studio local démarré, cette analyse fonctionne hors ligne.
 
 ## Démarrer sur Windows
 
-L’interface de base requiert Git et Python 3.11 ou plus récent.
+L’interface requiert Python 3.11 ou plus récent. Ouvrez PowerShell à la racine du dépôt ou de l’archive décompressée.
 
 ```powershell
-git clone https://github.com/Galdro-0/Sentinel-Analyst.git
-cd Sentinel-Analyst
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-interface.lock.txt
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-1. Ouvrez [l’application locale](http://127.0.0.1:8502). Saisissez votre clé VirusTotal dans le champ masqué, ou fournissez-la via `VT_API_KEY` dans l’environnement du serveur.
-2. Choisissez un fichier bénin, dans la limite de 32 Mio, puis cliquez sur **Récupérer et analyser**. Vous pouvez aussi rechercher une empreinte connue. VirusTotal doit déjà disposer d’un rapport pour ce SHA-256.
-3. Consultez les résultats. Dans **Synthèse**, cliquez sur **Ouvrir la preuve** lorsqu’une recommandation cite une observation. Utilisez **Exporter** pour sauvegarder la synthèse.
-4. Pour les explications facultatives, chargez `google/gemma-4-e4b` dans LM Studio et démarrez son serveur local sur `http://127.0.0.1:1234`. Dans **Connexion au modèle**, vérifiez la connexion, puis cliquez sur **Générer les explications** dans la synthèse.
+1. Ouvrez l’interface et choisissez votre source d’analyse. [Ouvrir Sentinel Analyst](http://127.0.0.1:8502)
+2. Pour **VirusTotal**, saisissez votre clé dans le champ masqué ou renseignez `VT_API_KEY` dans l’environnement du serveur. Choisissez un fichier bénin de 32 Mio maximum ou saisissez une empreinte, puis cliquez sur **Récupérer et analyser**.
+3. Pour **Laboratoire pédagogique**, importez un rapport JSON v1 de 5 Mio maximum ou cochez **Utiliser l’exemple synthétique fourni**. Cliquez sur **Analyser le rapport**.
+4. Pour utiliser l’agent, chargez `google/gemma-4-e4b` dans LM Studio, puis démarrez son serveur sur `http://127.0.0.1:1234`. Dans **Connexion au modèle**, vérifiez la connexion, puis cliquez sur **Lancer l’analyse assistée** dans **Synthèse**. Ouvrez les preuves pour relire les propositions, puis sauvegardez la synthèse dans **Exporter**.
 
 ## Tester hors ligne
 
-Les tests utilisent un rapport synthétique et des réponses simulées pour vérifier le moteur, le résumé dynamique et la connexion au modèle sans clé API.
+Le [rapport synthétique du laboratoire](exemples/declaration_laboratoire.json) illustre les quatre règles locales. Les tests utilisent des réponses simulées pour vérifier le connecteur VirusTotal et la connexion au modèle sans clé API.
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -v
@@ -50,8 +51,10 @@ Les tests utilisent un rapport synthétique et des réponses simulées pour vér
 ## Périmètre
 
 - Une analyse statique peut signaler une API importée. L’analyse dynamique décrit les opérations rapportées avec leur statut. Une opération sans résultat renseigné reçoit le statut `unknown`.
-- La présence d’un indicateur candidat appelle une vérification dans son contexte. Le moteur conserve un verdict indéterminé et limite la correspondance ATT&CK aux règles documentées.
-- Gemma explique les constats existants. Les références sont contrôlées et le texte généré reste à relire.
+- La présence d’un indicateur candidat appelle une vérification dans son contexte. Le moteur conserve un verdict indéterminé. Les hypothèses ATT&CK locales viennent des règles documentées.
+- L’onglet **API & ATT&CK** associe les techniques proposées par le moteur ou signalées par VirusTotal aux tactiques du catalogue Enterprise ATT&CK 20.1. La colonne **Provenance** distingue les deux sources. Le catalogue est fourni avec le projet.
+- Gemma propose des corrélations, signale les preuves insuffisantes, évalue les techniques candidates et priorise des vérifications défensives. Python valide les références et rattache chaque technique ou action à son origine. La signification des corrélations et du texte généré reste à relire.
+- Les recommandations couvrent, selon les observations disponibles, la signature du fichier, la comparaison avec les traces réseau attendues et la qualification des IOC avant blocage.
 - L’interface consulte des rapports existants et ne lance aucun échantillon.
 
 Consultez la [conception technique](CONCEPTION.md) pour le format JSON, les règles et les limites.

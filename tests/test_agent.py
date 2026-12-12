@@ -24,6 +24,19 @@ class AgentTests(unittest.TestCase):
         self.assertFalse(result["attack_hypotheses"])
         self.assertFalse(result["behaviors"])
 
+    def test_annotated_laboratory_report_and_additional_rules(self):
+        path = Path(__file__).resolve().parents[1] / "exemples/declaration_laboratoire.json"
+        input_report = json.loads(path.read_text(encoding="utf-8"))
+        expected = {"T1057": ["d1"], "T1007": ["d2"], "T1082": ["d3"], "T1547.001": ["d4"]}
+        result = analyse(input_report)
+        self.assertEqual({row["id"]: row["evidence_ids"] for row in result["attack_hypotheses"]}, expected)
+        for event in input_report["dynamic"]["events"][1:3]:
+            event["status"] = "unknown"
+        self.assertEqual({row["id"] for row in analyse(input_report)["attack_hypotheses"]}, {"T1057", "T1547.001"})
+        input_report["dynamic"]["events"][2]["target"] = "unrelated"
+        with self.assertRaisesRegex(ValueError, "Cible système attendue"):
+            analyse(input_report)
+
     def test_failed_unknown(self):
         for status in ("failed", "unknown"):
             for event in self.report["dynamic"]["events"]:

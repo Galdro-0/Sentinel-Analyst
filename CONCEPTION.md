@@ -2,27 +2,36 @@
 
 ## Architecture
 
-Le [schéma du projet](README.md#comment-fonctionne-le-projet) présente la consultation VirusTotal dans Streamlit, la normalisation des observations et les explications facultatives de Gemma.
+Le [schéma du projet](README.md#comment-fonctionne-le-projet) présente les entrées VirusTotal et JSON local, le moteur Python et l’analyse assistée par Gemma.
 
 Le traitement est une chaîne d'analyse de données, sans boucle d'action sur une machine cible. Les chemins, noms d'API et URL du rapport restent du texte. L'agent ne les ouvre pas, ne les appelle pas et ne les suit pas.
 
 ## Raisonnement et preuves
 
-Chaque conclusion technique référence les identifiants de ses observations. Le registre `evidence` conserve la source, la section et le contenu fourni. Les recommandations générales n'ont pas de preuve particulière ; les recommandations liées à une technique citent son événement.
+Chaque conclusion technique référence les identifiants de ses observations. Le registre `evidence` conserve la source, la section et le contenu fourni. Les recommandations liées à des faits renvoient aux événements, à l’empreinte ou aux indicateurs à examiner. Les conseils généraux apparaissent quand les données sont insuffisantes.
 
-Un import statique ne crée aucune technique. Même un appel `CreateToolhelp32Snapshot` ne suffit pas à T1057 sans événement d'inventaire explicite réussi. Les statuts échoués ou inconnus ne déclenchent pas les deux règles ATT&CK. Une écriture Run/RunOnce est rapprochée de T1547.001, mais ne démontre pas l'exécution de la cible.
+Les quatre règles exigent un événement dynamique explicite au statut `success`. Un import ou un appel générique reste une observation à examiner. Une correspondance ATT&CK décrit un comportement qui peut aussi apparaître dans un logiciel légitime.
 
-Références du sous-ensemble utilisé : [T1057](https://attack.mitre.org/techniques/T1057/) et [T1547.001](https://attack.mitre.org/techniques/T1547/001/). Le catalogue n'est pas synchronisé automatiquement.
+| Technique | Observation exigée |
+| --- | --- |
+| [T1057 · Process Discovery](https://attack.mitre.org/techniques/T1057/) | Inventaire des processus. |
+| [T1007 · System Service Discovery](https://attack.mitre.org/techniques/T1007/) | Inventaire des services. |
+| [T1082 · System Information Discovery](https://attack.mitre.org/techniques/T1082/) | Lecture explicite du système, de l’architecture, du nom d’hôte ou du matériel. |
+| [T1547.001 · Registry Run Keys / Startup Folder](https://attack.mitre.org/techniques/T1547/001/) | Dans ce projet, écriture dans une clé Run ou RunOnce reconnue. L’exécution de la cible reste à vérifier. |
+
+Le moteur associe les identifiants de technique aux tactiques du catalogue Enterprise ATT&CK 20.1 fourni dans `data/mitre_attack_enterprise.json`. Le fichier contient les identifiants et noms des entrées actives, leurs correspondances et la provenance du bundle STIX. Les traductions françaises des tactiques sont conservées avec leur nom anglais. [Données MITRE ATT&CK](https://attack.mitre.org/resources/attack-data-and-tools/)
+
+Chaque ligne conserve l’origine de la technique, les références de preuve et, pour VirusTotal, le pointeur du champ source lorsqu’il est disponible. Les identifiants externes absents du catalogue actif restent visibles dans le rapport. Le rapprochement avec MITRE valide la correspondance entre les identifiants et leurs tactiques. La vérification du comportement à l’origine d’un signalement demeure du ressort de l’analyste.
 
 ## Format des rapports locaux
 
-Le [rapport synthétique](exemples/rapport_benin.json) illustre le contrat JSON v1. `schema_version` vaut `1`. L’objet `sample` contient un `id` et `declared_benign: true`. L’empreinte `sample.sha256` est facultative. Le rapport contient au moins une section `static` ou `dynamic` avec une `source`.
+Le [rapport synthétique](exemples/declaration_laboratoire.json) illustre le contrat JSON v1. `schema_version` vaut `1`. L’objet `sample` contient un `id` et `declared_benign: true`. L’empreinte `sample.sha256` est facultative. Le rapport contient au moins une section `static` ou `dynamic` avec une `source`.
 
 - `static.imports` et `static.strings` contiennent des objets avec `id` et `value`.
 - `dynamic.events` contient des objets avec `id`, `type` et `status`. Les statuts autorisés sont `success`, `failed` et `unknown`.
-- `api_call` requiert `api`. `file_write` requiert `path`. `network_connection` requiert `destination`. `registry_set` requiert `key`, `value_name` et `data`. `process_enumeration` utilise les champs communs.
+- `api_call` requiert `api`. `file_write` requiert `path`. `network_connection` requiert `destination`. `registry_set` requiert `key`, `value_name` et `data`. `process_enumeration` et `service_enumeration` utilisent les champs communs. `system_information_query` requiert un `target`. Les cibles couvertes par T1082 sont `os_version`, `architecture`, `hostname` et `hardware`.
 
-Les identifiants de preuve sont uniques et le préfixe `metadata:` est réservé. La CLI limite la taille du rapport à 5 Mio, l’effectif de chaque liste à 10 000 éléments et les champs textuels contrôlés à 8 192 caractères. Les clés JSON dupliquées sont rejetées.
+Les identifiants de preuve sont uniques et le préfixe `metadata:` est réservé. La CLI et l’import JSON limitent la taille du rapport à 5 Mio. Le validateur borne chaque liste à 10 000 éléments et les champs textuels contrôlés à 8 192 caractères. Les clés JSON dupliquées sont rejetées.
 
 ## Frontières de confiance
 
@@ -36,9 +45,15 @@ Aucun plugin fourni par une entrée n'est chargé ; aucune commande issue du rap
 
 Catalogue d'API partiel, orienté Windows ; noms comparés exactement après retrait du préfixe DLL. Extraction d'URL simplifiée sans validation exhaustive de leur syntaxe. Pas de réputation externe, de détection de famille, d'analyse mémoire, d'analyse temporelle ou de corrélation entre rapports. Les événements ne sont pas triés par horodatage. Les indicateurs sont dédupliqués par type et valeur textuelle, sans canonisation complète des URL et chemins.
 
-Le résultat est reproductible pour une même entrée, une même version de règles et un même environnement logiciel. Les listes de preuves peuvent demander un coût supplémentaire sur les rapports très répétitifs. Les bornes de taille ne constituent pas une protection exhaustive contre l'épuisement de ressources.
+La synthèse déterministe est reproductible pour une même entrée, une même version de règles et un même environnement logiciel. Les propositions de Gemma peuvent varier et portent sur un contexte de taille limitée. Les listes de preuves peuvent demander un coût supplémentaire sur les rapports très répétitifs.
 
-## Reformulation IA locale optionnelle
+## Analyse assistée par Gemma
+
+Depuis la synthèse, `defensive_agent.py` sélectionne un nombre limité d’observations statiques et dynamiques et transmet leurs extraits à Gemma. Le modèle peut relier deux preuves, expliquer quelle information manque, choisir une technique candidate ou prioriser une action défensive appuyée par les observations. Il fournit aussi une auto-évaluation de ses propositions.
+
+Python contrôle les références, les sources, les statuts admissibles pour une lacune et le rattachement de chaque technique ou action aux preuves autorisées. Les propositions acceptées et le comptage des contrôles entrent dans les exports. La validation est structurelle. La pertinence d’une corrélation et la véracité du texte relèvent de la relecture humaine.
+
+## Explication optionnelle des constats
 
 Le connecteur `lmstudio_connector.py`, activé par `--llm`, transmet uniquement les constats structurés, la couverture et les limites à l'API locale de LM Studio. Aucun outil d'exécution n'est fourni. Le modèle produit un objet JSON `explanations`, dont chaque entrée référence un `finding_id` existant. L'application conserve le fait original et ses `evidence_ids` à côté du texte généré, sans modifier les observations ni les hypothèses du moteur.
 
@@ -50,7 +65,9 @@ Les URL sont restreintes à la boucle locale, les proxys sont désactivés et le
 
 `app.py` fournit une interface Streamlit, et `interface_services.py` ses services d'import, d'export et de connexion locale. Le serveur écoute sur la boucle locale, avec protection XSRF et sans collecte de statistiques Streamlit. Il n'est pas conçu pour être exposé publiquement.
 
-Streamlit reçoit le fichier pour calculer son SHA-256 en mémoire, puis appelle le moteur directement sur les observations récupérées via VirusTotal.
+En mode VirusTotal, Streamlit calcule le SHA-256 en mémoire et analyse les observations récupérées. En mode Laboratoire pédagogique, le moteur reçoit le JSON fourni ou l’exemple synthétique. Le parcours local utilise uniquement le serveur du modèle sur la boucle locale lorsque l’utilisateur lance une génération.
+
+Pour une démonstration isolée, lancer Streamlit et LM Studio dans le laboratoire autorisé, avec le modèle déjà disponible et l’accès Internet coupé. Le mode Laboratoire pédagogique utilise cet environnement tel qu’il est configuré.
 
 Le changement de fichier ou d’empreinte retire le résultat précédent. L’historique conserve les cinq dernières analyses en mémoire dans la session du navigateur. Les explications LLM sont signalées comme devant être relues. Les exports JSON et Markdown comprennent les limites et les preuves. Le Markdown neutralise la mise en forme issue des données et les URL HTTP(S).
 

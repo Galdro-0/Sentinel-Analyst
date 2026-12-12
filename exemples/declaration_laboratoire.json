@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "sample": {"id": "inventaire-systeme-benin", "declared_benign": true},
+  "static": {
+    "source": "Exemple pédagogique synthétique",
+    "imports": [
+      {"id": "s1", "value": "KERNEL32.dll!CreateToolhelp32Snapshot"},
+      {"id": "s2", "value": "ADVAPI32.dll!RegSetValueExW"}
+    ],
+    "strings": [{"id": "s3", "value": "https://telemetrie.example.test/status"}]
+  },
+  "dynamic": {
+    "source": "Observations simulées pour un inventaire bénin",
+    "events": [
+      {"id": "d1", "type": "process_enumeration", "status": "success"},
+      {"id": "d2", "type": "service_enumeration", "status": "success"},
+      {"id": "d3", "type": "system_information_query", "target": "architecture", "status": "success"},
+      {"id": "d4", "type": "registry_set", "status": "success", "key": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "value_name": "Inventaire", "data": "C:\\Lab\\Inventaire.exe"},
+      {"id": "d5", "type": "file_write", "status": "unknown", "path": "C:\\Lab\\inventaire.txt"},
+      {"id": "d6", "type": "network_connection", "status": "failed", "destination": "https://telemetrie.example.test/status"}
+    ]
+  }
+}

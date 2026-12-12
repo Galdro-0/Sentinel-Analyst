@@ -106,10 +106,22 @@ def explain(result, model="google/gemma-4-e4b", base_url="http://127.0.0.1:1234"
     )
     if notice:
         instructions += " Choisis les six constats les plus utiles au maximum, en privilégiant un comportement observé et la recommandation."
+    response = structured_completion(url, model, instructions, content, schema, "defensive_explanations",
+                                     timeout, max_tokens=800 if notice else 2000)
+    explanations = validate_response(response, facts)
+    output = {"status": "generated_review_required", "model": model, "endpoint": url,
+              "explanations": explanations,
+              "limitation": "Les identifiants sont contrôlés. Le texte doit être relu."}
+    if notice:
+        output["context_notice"] = notice
+    return output
+
+
+def structured_completion(url, model, instructions, content, schema, name, timeout, *, max_tokens):
     payload = {"model": model, "messages": [{"role": "system", "content": instructions},
-               {"role": "user", "content": content}], "temperature": 0.1, "max_tokens": 800 if notice else 2000,
+               {"role": "user", "content": content}], "temperature": 0.1, "max_tokens": max_tokens,
                "stream": False, "response_format": {"type": "json_schema", "json_schema": {
-                   "name": "defensive_explanations", "strict": True, "schema": schema}}}
+                   "name": name, "strict": True, "schema": schema}}}
     if model.casefold().startswith("google/gemma-4-"):
         # La synthèse reformule des constats déjà établis. Le raisonnement de Gemma peut épuiser le délai.
         payload["reasoning_effort"] = "none"
@@ -132,10 +144,4 @@ def explain(result, model="google/gemma-4-e4b", base_url="http://127.0.0.1:1234"
     message = choice.get("message")
     if not isinstance(message, dict) or not isinstance(message.get("content"), str):
         raise ValueError("Réponse API sans texte")
-    explanations = validate_response(json.loads(message["content"]), facts)
-    output = {"status": "generated_review_required", "model": model, "endpoint": url,
-              "explanations": explanations,
-              "limitation": "Les références sont contrôlées, pas la vérité sémantique du texte généré. Relecture humaine requise."}
-    if notice:
-        output["context_notice"] = notice
-    return output
+    return json.loads(message["content"])

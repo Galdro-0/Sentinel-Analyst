@@ -127,7 +127,7 @@ class InterfaceFlowTests(unittest.TestCase):
     def test_virustotal_missing_key_disables_request(self):
         with patch.dict(os.environ, {"VT_API_KEY": ""}), patch("virustotal_connector.fetch_report") as request:
             app = self.app()
-            self.assertEqual([radio.label for radio in app.radio], ["Espace de travail"])
+            self.assertEqual(app.radio(key="source_mode").value, "VirusTotal")
             self.assertNotIn("Sources de rapports", [expander.label for expander in app.expander])
             self.assertEqual(len(app.checkbox), 0)
             app.text_input(key="vt_sha256").set_value("a" * 64).run()
@@ -201,7 +201,8 @@ class InterfaceFlowTests(unittest.TestCase):
         sample_hash = "a" * 64
         payload = {"data": {"id": sample_hash, "type": "file", "attributes": {}}}
         report = normalize(payload, sample_hash, declared_benign=True, behaviour_status="available",
-                           behaviour_payload={"data": {"files_written": [r"C:\Lab\trace.txt"]}})
+                           behaviour_payload={"data": {"files_written": [r"C:\Lab\trace.txt"],
+                                                       "mitre_attack_techniques": [{"id": "T1059.001"}]}})
         with patch.dict(os.environ, {"VT_API_KEY": "unit-test-key"}), patch(
             "virustotal_connector.fetch_report", return_value=report
         ):
@@ -216,6 +217,13 @@ class InterfaceFlowTests(unittest.TestCase):
             self.assertEqual(len(app.exception), 0)
             self.assertEqual(app.session_state["result_tabs_True"], "Preuves")
             self.assertEqual(app.selectbox(key="evidence_select_True").value, "vt:files_written:0")
+            tactics = next(table.value for table in app.dataframe if "Tactique" in table.value.columns)
+            self.assertEqual(tactics["Tactique"].tolist(), ["TA0002 · Exécution"])
+            self.assertEqual(tactics["Provenance"].tolist(), ["Signalement de VirusTotal"])
+            self.assertFalse(app.session_state["result"]["attack_hypotheses"])
+            app.button(key="open_virustotal_evidence_True").click().run()
+            self.assertEqual(len(app.exception), 0)
+            self.assertEqual(app.selectbox(key="evidence_select_True").value, "metadata:virustotal")
 
     def test_virustotal_errors_do_not_crash_interface(self):
         from virustotal_connector import VirusTotalError
@@ -226,6 +234,20 @@ class InterfaceFlowTests(unittest.TestCase):
             self.assertEqual(len(app.exception), 0)
             self.assertEqual(len(app.error), 1)
             self.assertEqual(len(app.metric), 0)
+
+    def test_laboratory_mode_uses_local_example_without_virustotal(self):
+        with patch("virustotal_connector.fetch_report") as fetch:
+            app = self.app()
+            app.radio(key="source_mode").set_value("Laboratoire pédagogique").run()
+            app.checkbox(key="example_report").check().run()
+            app.button(key="analyse").click().run()
+            self.assertEqual(len(app.exception), 0)
+            self.assertFalse(any(field.key == "vt_session_key" for field in app.text_input))
+            self.assertEqual(len(app.session_state["result"]["attack_hypotheses"]), 4)
+            app.radio(key="page").set_value("Historique de session").run()
+            self.assertEqual(len(app.exception), 0)
+            self.assertEqual(len(app.metric), 4)
+            fetch.assert_not_called()
 
 
 if __name__ == "__main__":

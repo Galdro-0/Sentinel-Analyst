@@ -75,6 +75,33 @@ class NormalizationTests(unittest.TestCase):
         report = vt.normalize(payload, SHA256, declared_benign=True)
         self.assertIsNone(report["external_enrichment"]["last_analysis_date_utc"])
 
+    def test_tactics_use_catalog_identity_and_retain_external_provenance(self):
+        summary = behaviour_fixture()
+        summary["data"]["mitre_attack_techniques"].extend([
+            {"id": "T1059.001", "signature_description": "Fixture"},
+            {"id": "T1059.001", "signature_description": "Même technique"},
+            {"id": "T9999", "signature_description": "Identifiant fictif"},
+        ])
+        report = vt.normalize(file_fixture(), SHA256, declared_benign=True,
+                              behaviour_payload=summary, behaviour_status="available")
+        report["dynamic"]["events"].append({"id": "local-test", "type": "process_enumeration", "status": "success"})
+        result = analyse(report)
+        tactics = result["attack_tactics"]
+        self.assertEqual(tactics["catalog"]["version"], "20.1")
+        self.assertEqual(tactics["unmapped_external_techniques"], ["T9999"])
+        self.assertEqual([item["id"] for item in result["attack_hypotheses"]], ["T1057"])
+        self.assertEqual({
+            (row["technique_id"], row["tactic_id"], row["origin"]) for row in tactics["mappings"]
+        }, {
+            ("T1057", "TA0007", "local_rule"),
+            ("T1059.001", "TA0002", "virustotal"),
+            ("T1547.001", "TA0003", "virustotal"),
+            ("T1547.001", "TA0004", "virustotal"),
+        })
+        row = next(row for row in tactics["mappings"] if row["technique_id"] == "T1059.001")
+        self.assertEqual(row["evidence_ids"], ["metadata:virustotal"])
+        self.assertEqual(row["source_pointers"], ["data.mitre_attack_techniques[1]", "data.mitre_attack_techniques[2]"])
+
     def test_mismatched_or_malformed_file_identity_rejected(self):
         for value in ("b" * 64, 123, None):
             payload = file_fixture()
@@ -105,6 +132,8 @@ class NormalizationTests(unittest.TestCase):
         text = export_markdown(result)
         self.assertIn("Informations externes VirusTotal", text)
         self.assertIn("T1547.001", text)
+        self.assertIn("TA0003 Persistance", text)
+        self.assertIn("Signalement de VirusTotal", text)
         self.assertIn("undetected ne signifie pas bénin", text)
 
 

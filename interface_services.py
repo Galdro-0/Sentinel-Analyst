@@ -5,8 +5,20 @@ import json
 import re
 from urllib.request import Request, ProxyHandler, build_opener
 
-from agent_analyse import analyse
+from agent_analyse import MAX_BYTES, analyse, unique_keys, validate
+from defensive_agent import PROPOSAL_LABELS
 from lmstudio_connector import NoRedirect, endpoint
+from mitre_attack import TACTIC_ORIGINS
+
+
+def read_local_report(raw):
+    if not raw or len(raw) > MAX_BYTES:
+        raise ValueError("Le rapport JSON doit contenir au plus 5 Mio.")
+    report = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_keys)
+    validate(report)
+    if report["sample"]["declared_benign"] is not True:
+        raise ValueError("Le rapport local doit déclarer un échantillon bénin.")
+    return report
 
 
 def run_analysis(report, source_name, source_digest, *, local_file_sha256=None):
@@ -89,6 +101,36 @@ def export_markdown(result):
         if not result[key]:
             lines.append("Aucun élément identifié dans les données fournies.")
         lines.append("")
+    tactics = result.get("attack_tactics")
+    if tactics:
+        lines.extend(["## Tactiques associées selon MITRE ATT&CK", "",
+                      "Référentiel Enterprise ATT&CK " + safe_markdown(tactics["catalog"]["version"]) + ".",
+                      "Les signalements de VirusTotal restent à vérifier.", ""])
+        for row in tactics["mappings"]:
+            description = f"{row['tactic_id']} {row['tactic']} via {row['technique_id']} {row['technique']}"
+            refs = ", ".join(row["evidence_ids"] + row["source_pointers"])
+            lines.append("- " + safe_markdown(description) + " (" +
+                         safe_markdown(TACTIC_ORIGINS[row["origin"]]) + ", preuves : " + safe_markdown(refs) + ")")
+        if not tactics["mappings"]:
+            lines.append("Aucune tactique associée aux techniques disponibles.")
+        if tactics["unmapped_external_techniques"]:
+            lines.append("Identifiants externes absents du catalogue actif : " +
+                         safe_markdown(", ".join(tactics["unmapped_external_techniques"])))
+        lines.append("")
+    agent = result.get("agent", {})
+    if agent.get("status") == "generated_review_required":
+        lines.extend(["## Analyse assistée par Gemma", ""])
+        for item in agent["proposals"]:
+            name = PROPOSAL_LABELS[item["kind"]]
+            context = item.get("action") or item.get("technique_id")
+            if context:
+                name += " · " + context
+            text = f"{name}. {item['reason']}"
+            lines.append("- " + safe_markdown(text) + " (preuves : " +
+                         safe_markdown(", ".join(item["evidence_ids"])) + ")")
+        checks = agent["checks"]
+        lines.extend(["", f"Contrôle Python : {checks['accepted']} proposition(s) retenue(s) sur {checks['examined']}.",
+                      "Auto-évaluation de Gemma : " + safe_markdown(agent["model_review"]), ""])
     if result.get("llm", {}).get("status") == "generated_review_required":
         lines.extend(["## Explications IA — à relire", ""])
         if result["llm"].get("context_notice"):
