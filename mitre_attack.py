@@ -17,8 +17,14 @@ def catalog():
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def map_tactics(hypotheses, external):
-    reference = catalog()
+def catalog_description(metadata):
+    origin = "MITRE TAXII 2.1" if metadata.get("source_type") == "taxii" else "catalogue fourni avec le projet"
+    return f"Enterprise ATT&CK {metadata['version']} · {origin}"
+
+
+def map_tactics(hypotheses, external, *, reference=None):
+    if reference is None:
+        reference = catalog()
     reported = external.get("reported_attack_techniques") if external.get("provider") == "VirusTotal" else None
     sources = {"local_rule": hypotheses, "virustotal": reported if isinstance(reported, list) else []}
     mappings = {}

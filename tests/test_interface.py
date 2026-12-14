@@ -1,3 +1,4 @@
+from copy import deepcopy
 import json
 from io import BytesIO
 import os
@@ -7,6 +8,8 @@ import unittest
 from unittest.mock import patch
 
 from interface_services import antivirus_counts, export_markdown, keep_history, models_at, run_analysis
+from mitre_attack import catalog, catalog_description
+from mitre_taxii import TaxiiError
 
 try:
     from streamlit.testing.v1 import AppTest
@@ -134,6 +137,45 @@ class InterfaceFlowTests(unittest.TestCase):
             self.assertEqual(len(app.exception), 0)
             self.assertTrue(app.button(key="analyse").disabled)
             request.assert_not_called()
+
+    def test_taxii_refresh_updates_connected_analysis_and_preserves_offline_catalog(self):
+        report = json.loads((ROOT / "exemples/rapport_benin.json").read_text(encoding="utf-8"))
+        report["external_enrichment"] = {"provider": "VirusTotal"}
+        updated = deepcopy(catalog())
+        updated["catalog"].update(version="99.1", source_type="taxii")
+        updated["techniques"]["T1057"]["name"] = "Process Discovery from TAXII"
+        with patch.dict(os.environ, {"VT_API_KEY": "unit-test-key"}), patch(
+            "virustotal_connector.fetch_report", return_value=report,
+        ) as vt_fetch, patch(
+            "mitre_taxii.fetch_catalog", side_effect=[TaxiiError("Indisponible."), updated, TaxiiError("Indisponible.")],
+        ) as taxii_fetch:
+            app = self.app()
+            taxii_fetch.assert_not_called()
+            key = "refresh_attack_catalog"
+            app.button(key=key).click().run()
+            self.assertIn("Le catalogue précédent reste actif.", app.warning[0].value)
+            self.assertIn(catalog_description(catalog()["catalog"]), [item.value for item in app.caption])
+            app.button(key=key).click().run()
+            app.button(key=key).click().run()
+            vt_fetch.assert_not_called()
+            app.text_input(key="vt_sha256").set_value("a" * 64).run()
+            app.button(key="analyse").click().run()
+            self.assertEqual(len(app.exception), 0)
+            self.assertEqual(taxii_fetch.call_count, 3)
+            result = app.session_state["result"]
+            self.assertEqual(result["attack_tactics"]["catalog"]["version"], "99.1")
+            self.assertIn("Enterprise ATT&amp;CK 99.1 · MITRE TAXII 2.1", export_markdown(result))
+            self.assertTrue(any(row["technique"] == "Process Discovery from TAXII"
+                                for row in result["attack_tactics"]["mappings"]))
+
+            app.radio(key="source_mode").set_value("Laboratoire pédagogique").run()
+            self.assertNotIn(key, [button.key for button in app.button])
+            app.checkbox(key="example_report").check().run()
+            app.button(key="analyse").click().run()
+            self.assertEqual(len(app.exception), 0)
+            self.assertEqual(app.session_state["result"]["attack_tactics"]["catalog"], catalog()["catalog"])
+            self.assertEqual(taxii_fetch.call_count, 3)
+            vt_fetch.assert_called_once()
 
     def test_virustotal_session_key_enables_explicit_consultation(self):
         from virustotal_connector import normalize

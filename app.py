@@ -11,7 +11,8 @@ from defensive_agent import PROPOSAL_LABELS, investigate
 from interface_services import (antivirus_counts, export_markdown, filename_for, keep_history,
                                 models_at, read_local_report, run_analysis, serialize_report)
 from lmstudio_connector import explain
-from mitre_attack import TACTIC_ORIGINS
+from mitre_attack import TACTIC_ORIGINS, catalog, catalog_description
+from mitre_taxii import TaxiiError, fetch_catalog
 from virustotal_connector import VirusTotalError, api_key_present, fetch_report, normalize_sha256
 
 STATUS = {"success": "Réussi", "failed": "Échoué", "unknown": "Inconnu",
@@ -75,6 +76,22 @@ button[data-baseweb="tab"] {padding-inline:.8rem; min-height:44px;}
 }
 </style>
 """, unsafe_allow_html=True)  # Balisage statique uniquement, jamais du contenu de rapport.
+
+
+def attack_catalog_for_session():
+    with st.expander("Catalogue MITRE ATT&CK"):
+        if st.button("Actualiser via MITRE TAXII", key="refresh_attack_catalog", icon=":material/sync:"):
+            try:
+                with st.spinner("Récupération du catalogue Enterprise ATT&CK…"):
+                    st.session_state["taxii_catalog"] = fetch_catalog()
+                st.success("Catalogue actualisé pour les prochaines analyses de cette session.")
+            except TaxiiError as exc:
+                st.warning(f"{exc} Le catalogue précédent reste actif.")
+        current = st.session_state.get("taxii_catalog")
+        reference = current if current is not None else catalog()
+        st.caption(catalog_description(reference["catalog"]))
+        st.caption(f"{len(reference['tactics'])} tactiques · {len(reference['techniques'])} techniques et sous-techniques actives")
+    return current
 
 
 def virustotal_source():
@@ -499,8 +516,8 @@ def display_result(result, allow_generation=True):
         tactics = result.get("attack_tactics")
         if tactics:
             st.subheader("Tactiques associées selon MITRE ATT&CK")
-            st.caption(f"Référentiel Enterprise ATT&CK {tactics['catalog']['version']}. "
-                       "La provenance indique qui a proposé la technique. Les signalements de VirusTotal restent à vérifier.")
+            st.caption(catalog_description(tactics["catalog"]))
+            st.caption("La provenance indique qui a proposé la technique. Les signalements de VirusTotal restent à vérifier.")
             show_table([{
                 "Tactique": f"{row['tactic_id']} · {row['tactic']}",
                 "Technique": f"{row['technique_id']} · {row['technique']}",
@@ -633,6 +650,7 @@ def main():
     source_column, reading_column = st.columns([2, 1], gap="medium")
     with source_column, st.container(border=True, key="report_panel"):
         mode = st.radio("Mode d’analyse", ["VirusTotal", "Laboratoire pédagogique"], horizontal=True, key="source_mode")
+        attack_catalog = attack_catalog_for_session() if mode == "VirusTotal" else None
         source = virustotal_source if mode == "VirusTotal" else local_report_source
         source_token, source_label, loader, local_file_sha256 = source()
         ready = loader is not None
@@ -652,7 +670,7 @@ def main():
                     digest = hashlib.sha256(raw).hexdigest()
                     result = run_analysis(
                         report, source_label, digest,
-                        local_file_sha256=local_file_sha256,
+                        local_file_sha256=local_file_sha256, attack_catalog=attack_catalog,
                     )
                     st.session_state["result"] = result
                     st.session_state["history"] = keep_history(st.session_state["history"], result, source_label)

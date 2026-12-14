@@ -131,7 +131,7 @@ def indicators(value):
     return sorted(result)
 
 
-def analyse(report, *, local_file_sha256=None):
+def analyse(report, *, local_file_sha256=None, attack_catalog=None):
     validate(report)
     provenance_note = ("Bénignité déclarée, non vérifiée." if report["sample"]["declared_benign"] is True
                        else "Bénignité non attestée pour cette consultation VirusTotal.")
@@ -217,7 +217,9 @@ def analyse(report, *, local_file_sha256=None):
         if report["external_enrichment"].get("provider") == "VirusTotal":
             result["evidence"].append({"id": "metadata:virustotal", "source": "VirusTotal ; informations externes, sources et dates détaillées dans l'observation",
                                        "location": "external_enrichment", "observation": report["external_enrichment"].copy()})
-    result["attack_tactics"] = map_tactics(result["attack_hypotheses"], result.get("external_enrichment", {}))
+    result["attack_tactics"] = map_tactics(
+        result["attack_hypotheses"], result.get("external_enrichment", {}), reference=attack_catalog,
+    )
     return result
 
 

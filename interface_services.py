@@ -8,7 +8,7 @@ from urllib.request import Request, ProxyHandler, build_opener
 from agent_analyse import MAX_BYTES, analyse, unique_keys, validate
 from defensive_agent import PROPOSAL_LABELS
 from lmstudio_connector import NoRedirect, endpoint
-from mitre_attack import TACTIC_ORIGINS
+from mitre_attack import TACTIC_ORIGINS, catalog_description
 
 
 def read_local_report(raw):
@@ -21,8 +21,8 @@ def read_local_report(raw):
     return report
 
 
-def run_analysis(report, source_name, source_digest, *, local_file_sha256=None):
-    result = analyse(report, local_file_sha256=local_file_sha256)
+def run_analysis(report, source_name, source_digest, *, local_file_sha256=None, attack_catalog=None):
+    result = analyse(report, local_file_sha256=local_file_sha256, attack_catalog=attack_catalog)
     result["input_sha256"] = source_digest
     result["interface_source"] = source_name
     return result
@@ -103,9 +103,12 @@ def export_markdown(result):
         lines.append("")
     tactics = result.get("attack_tactics")
     if tactics:
+        metadata = tactics["catalog"]
         lines.extend(["## Tactiques associées selon MITRE ATT&CK", "",
-                      "Référentiel Enterprise ATT&CK " + safe_markdown(tactics["catalog"]["version"]) + ".",
-                      "Les signalements de VirusTotal restent à vérifier.", ""])
+                      safe_markdown(catalog_description(metadata))])
+        if metadata.get("retrieved_at_utc"):
+            lines.append("Catalogue récupéré le " + safe_markdown(metadata["retrieved_at_utc"]) + ".")
+        lines.extend(["Les signalements de VirusTotal restent à vérifier.", ""])
         for row in tactics["mappings"]:
             description = f"{row['tactic_id']} {row['tactic']} via {row['technique_id']} {row['technique']}"
             refs = ", ".join(row["evidence_ids"] + row["source_pointers"])

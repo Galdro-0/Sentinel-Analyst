@@ -15,7 +15,10 @@ flowchart TD
     C --> D["Normalisation des observations au format JSON v1"]
     L["Laboratoire pédagogique · import JSON v1 ou exemple fourni"] --> E
     D --> E["Moteur Python · validation, règles et références aux preuves"]
-    E --> F["Synthèse · comportements, IOC candidats, API sensibles, hypothèses ATT&CK et recommandations"]
+    E --> M["Association des techniques aux tactiques ATT&CK"]
+    R["Catalogue Enterprise ATT&CK intégré"] --> M
+    T["MITRE TAXII 2.1 · actualisation à la demande en mode VirusTotal"] -.-> M
+    M --> F["Synthèse · comportements, IOC candidats, API sensibles, hypothèses ATT&CK et recommandations"]
     F --> H["Consultation des preuves et export JSON ou Markdown"]
     F -.->|Observations sélectionnées| G["Gemma local · corrélations, lacunes, ATT&CK, priorités"]
     G --> V["Python · contrôle des références et de la provenance"]
@@ -23,6 +26,7 @@ flowchart TD
 ```
 
 - **VirusTotal.** Sentinel Analyst calcule le SHA-256 sur le poste et consulte le rapport existant par empreinte. Il demande ensuite le résumé dynamique, lorsque disponible. Ce parcours utilise l’API externe VirusTotal et requiert Internet.
+- **MITRE ATT&CK.** En mode VirusTotal, ouvrez **Catalogue MITRE ATT&CK**, puis cliquez sur **Actualiser via MITRE TAXII**. L’API publique de MITRE fournit la version courante du référentiel Enterprise. La requête contient uniquement les paramètres de la collection. La version chargée s’applique aux prochaines analyses de la session. Si la mise à jour échoue, le catalogue déjà disponible reste actif. [Données et outils MITRE ATT&CK](https://attack.mitre.org/resources/attack-data-and-tools/)
 - **Laboratoire pédagogique.** Le rapport JSON v1 provient d’un exercice sur un échantillon bénin. Analysez-le en local ou chargez l’exemple synthétique fourni. Dans ce mode, Sentinel Analyst n’appelle pas VirusTotal. Avec le modèle déjà téléchargé et le serveur LM Studio local démarré, cette analyse fonctionne hors ligne.
 
 ## Démarrer sur Windows
@@ -42,7 +46,7 @@ python -m venv .venv
 
 ## Tester hors ligne
 
-Le [rapport synthétique du laboratoire](exemples/declaration_laboratoire.json) illustre les quatre règles locales. Les tests utilisent des réponses simulées pour vérifier le connecteur VirusTotal et la connexion au modèle sans clé API.
+Le [rapport synthétique du laboratoire](exemples/declaration_laboratoire.json) illustre les quatre règles locales. Les tests utilisent des réponses simulées pour vérifier les connecteurs VirusTotal et MITRE TAXII ainsi que la connexion au modèle. Ils s’exécutent hors ligne et sans clé API.
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -v
@@ -52,7 +56,7 @@ Le [rapport synthétique du laboratoire](exemples/declaration_laboratoire.json) 
 
 - Une analyse statique peut signaler une API importée. L’analyse dynamique décrit les opérations rapportées avec leur statut. Une opération sans résultat renseigné reçoit le statut `unknown`.
 - La présence d’un indicateur candidat appelle une vérification dans son contexte. Le moteur conserve un verdict indéterminé. Les hypothèses ATT&CK locales viennent des règles documentées.
-- L’onglet **API & ATT&CK** associe les techniques proposées par le moteur ou signalées par VirusTotal aux tactiques du catalogue Enterprise ATT&CK 20.1. La colonne **Provenance** distingue les deux sources. Le catalogue est fourni avec le projet.
+- L’onglet **API & ATT&CK** associe les techniques proposées par le moteur ou signalées par VirusTotal aux tactiques du catalogue actif. La version et l’origine du catalogue sont inscrites dans la synthèse. Le mode laboratoire et la ligne de commande utilisent le catalogue Enterprise ATT&CK 20.1 fourni avec le projet.
 - Gemma propose des corrélations, signale les preuves insuffisantes, évalue les techniques candidates et priorise des vérifications défensives. Python valide les références et rattache chaque technique ou action à son origine. La signification des corrélations et du texte généré reste à relire.
 - Les recommandations couvrent, selon les observations disponibles, la signature du fichier, la comparaison avec les traces réseau attendues et la qualification des IOC avant blocage.
 - L’interface consulte des rapports existants et ne lance aucun échantillon.
